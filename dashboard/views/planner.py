@@ -44,17 +44,18 @@ def change(metric: str) -> str:
     return f"{money(plan[metric] - current[metric])} vs current"
 
 
-columns = st.columns(4)
-columns[0].metric(
-    "Service level", f"{plan['setting']:.1%}", border=True, height="stretch",
+cards = st.container(horizontal=True)  # wraps in narrow windows
+cards.metric(
+    "Service level", f"{plan['setting']:.1%}",
+    f"{100 * (plan['setting'] - current['setting']):+.1f} points vs current", "off", border=True,
     help="The chance that stock lasts until the next delivery. It is the same for every product.",
 )
-columns[1].metric("Average stock value", money(plan["stock_value"]), change("stock_value"), "inverse", border=True)
-columns[2].metric(
+cards.metric("Average stock value", money(plan["stock_value"]), change("stock_value"), "inverse", border=True)
+cards.metric(
     "Demand met", f"{plan['fill_rate']:.1%}",
     f"{100 * (plan['fill_rate'] - current['fill_rate']):+.1f} points vs current", border=True,
 )
-columns[3].metric("Total cost", money(plan["total_cost"]), change("total_cost"), "inverse", border=True)
+cards.metric("Total cost", money(plan["total_cost"]), change("total_cost"), "inverse", border=True)
 
 rule_cost = at_same_stock(rules, plan["stock_value"], "total_cost")
 if rule_cost is not None:

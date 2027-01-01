@@ -51,19 +51,19 @@ def change(metric: str) -> str:
 
 gap = model["fill_rate"] - rule["fill_rate"]
 same = abs(gap) < 0.0005
-columns = st.columns(4)
+cards = st.container(horizontal=True)  # wraps in narrow windows
 same_stock = change("stock_value") == "Same as the rule"
-columns[0].metric(
+cards.metric(
     "Average stock value", money(model["stock_value"]), change("stock_value"),
     "off" if same_stock else "inverse", delta_arrow="off" if same_stock else "auto", border=True,
 )
-columns[1].metric(
+cards.metric(
     "Demand met", f"{model['fill_rate']:.1%}",
     "Same as the rule" if same else f"{100 * gap:+.1f} points vs the rule",
     "off" if same else "normal", delta_arrow="off" if same else "auto", border=True,
 )
-columns[2].metric("Lost sales", money(model["lost_sales"]), change("lost_sales"), "inverse", border=True)
-columns[3].metric("Total cost", money(model["total_cost"]), change("total_cost"), "inverse", border=True)
+cards.metric("Lost sales", money(model["lost_sales"]), change("lost_sales"), "inverse", border=True)
+cards.metric("Total cost", money(model["total_cost"]), change("total_cost"), "inverse", border=True)
 st.caption(
     f"Values are for the {MODEL}. Total cost is the cost of holding stock plus the margin "
     "lost on unmet demand."

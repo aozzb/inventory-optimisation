@@ -24,12 +24,12 @@ if category != "All":
 
 losing = data[data["lost_units"] > 0]
 top = losing.nlargest(20, "lost_sales")
-columns = st.columns(3)
-columns[0].metric("Lost sales", money(data["lost_sales"].sum()), border=True)
-columns[1].metric(
+cards = st.container(horizontal=True)  # wraps in narrow windows
+cards.metric("Lost sales", money(data["lost_sales"].sum()), border=True)
+cards.metric(
     "Product-stores that lost sales", f"{len(losing):,} of {len(data):,}", border=True
 )
-columns[2].metric(
+cards.metric(
     "Lost by the 20 worst",
     f"{top['lost_sales'].sum() / max(data['lost_sales'].sum(), 1e-9):.0%}", border=True,
     help="Share of all lost sales that comes from the 20 worst product-store pairs.",
