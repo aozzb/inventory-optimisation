@@ -24,3 +24,10 @@ HORIZON_DAYS = REVIEW_DAYS + LEAD_TIME_DAYS
 
 PRODUCTS_PER_TYPE = 100
 RANDOM_SEED = 42
+
+# Business assumptions. M5 has none of these, so all results are simulated.
+GROSS_MARGIN = 0.30  # unit cost = price x (1 - margin)
+HOLDING_RATE = 0.25  # yearly cost of holding stock, as a share of its cost
+
+# The simulation starts 8 weeks early so that starting stock does not affect scores.
+WARMUP_DAYS = 56
