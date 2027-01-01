@@ -69,13 +69,13 @@ class Panel:
         return np.nanmean(np.stack([padded[7 * i : 7 * i + n] for i in range(weeks)]), axis=0)
 
 
-def load_model_panel() -> Panel:
-    units, on_sale, types = load_panel()
+def load_model_panel(table: str = "sales_dev") -> Panel:
+    units, on_sale, types = load_panel(table)
     with duckdb.connect(str(config.DB_PATH), read_only=True) as con:
         calendar = con.execute(
             "SELECT date, snap, event_name_1 FROM calendar WHERE date <= ?", [units.index[-1]]
         ).df().set_index("date")
-    return Panel(units, on_sale, load_prices(), calendar, types)
+    return Panel(units, on_sale, load_prices(table), calendar, types)
 
 
 def origins_between(panel: Panel, first, last, horizon: int = config.HORIZON_DAYS) -> list[int]:

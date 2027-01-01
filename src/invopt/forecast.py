@@ -54,8 +54,8 @@ def train_and_save(panel: Panel) -> dict[str, lgb.Booster]:
     return models
 
 
-def load_models() -> dict[str, lgb.Booster]:
-    paths = {name: config.MODELS_DIR / f"{name}.txt" for name in ("early", "final")}
+def load_models(*names: str) -> dict[str, lgb.Booster]:
+    paths = {name: config.MODELS_DIR / f"{name}.txt" for name in names}
     if not all(p.exists() for p in paths.values()):
         raise SystemExit("No saved models. Run: uv run python -m invopt.forecast")
     return {name: lgb.Booster(model_file=p) for name, p in paths.items()}

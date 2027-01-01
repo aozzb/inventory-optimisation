@@ -26,9 +26,9 @@ def days_of_stock_targets(units: np.ndarray, review_rows: range, days: int) -> n
     return np.maximum(1, np.ceil(np.round(averages * days, 6)))
 
 
-def load_prices() -> pd.DataFrame:
+def load_prices(table: str = "sales_dev") -> pd.DataFrame:
     """Selling prices (days x series), in the same layout as `load_panel`."""
-    return load_columns("sell_price")[0]
+    return load_columns("sell_price", table=table)[0]
 
 
 def run_policy(units: np.ndarray, start: int, days: int, lead_time: int) -> SimResult:

@@ -27,16 +27,16 @@ def weekly_origins(dates: pd.DatetimeIndex) -> list[int]:
     return list(range(first, last + 1, config.REVIEW_DAYS))
 
 
-def load_columns(*names: str) -> list[pd.DataFrame]:
-    """Columns of `sales_dev` for the selected products, each as days x series."""
+def load_columns(*names: str, table: str = "sales_dev") -> list[pd.DataFrame]:
+    """Columns of `table` for the selected products, each as days x series."""
     with duckdb.connect(str(config.DB_PATH), read_only=True) as con:
         keys = con.execute(
-            "SELECT DISTINCT product_type, item_id, store_id FROM sales_dev"
+            f"SELECT DISTINCT product_type, item_id, store_id FROM {table}"
             " JOIN products USING (item_id) ORDER BY ALL"
         ).fetchall()
-        dates = con.execute("SELECT DISTINCT date FROM sales_dev ORDER BY date").df()["date"]
+        dates = con.execute(f"SELECT DISTINCT date FROM {table} ORDER BY date").df()["date"]
         data = con.execute(
-            f"SELECT {', '.join(names)} FROM sales_dev JOIN products USING (item_id)"
+            f"SELECT {', '.join(names)} FROM {table} JOIN products USING (item_id)"
             " ORDER BY product_type, item_id, store_id, date"
         ).fetchnumpy()
     columns = pd.MultiIndex.from_tuples(keys, names=["product_type", "item_id", "store_id"])
@@ -51,9 +51,9 @@ def load_columns(*names: str) -> list[pd.DataFrame]:
     return frames
 
 
-def load_panel() -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray]:
+def load_panel(table: str = "sales_dev") -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray]:
     """Units and on-sale flags (days x series), and each series' product type."""
-    units, on_sale = load_columns("units", "on_sale")
+    units, on_sale = load_columns("units", "on_sale", table=table)
     return units.astype(float), on_sale, units.columns.get_level_values(0).to_numpy()
 
 

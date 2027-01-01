@@ -1,5 +1,6 @@
 """Project-wide settings. Every script reads dates and scope from here."""
 
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
@@ -37,3 +38,24 @@ WARMUP_DAYS = 56
 # errors for safety stock. Validation is only used to compare finished policies.
 CALIB_START = date(2014, 11, 24)
 TRAIN_ORIGINS = 104  # weekly training examples per product-store (2 years)
+
+
+@dataclass(frozen=True)
+class Period:
+    """One evaluation: where errors are measured, where policies are scored.
+
+    `early_model` has not seen the calibration period; `late_model` has.
+    """
+
+    calib_start: date
+    calib_end: date
+    score_start: date
+    score_end: date
+    table: str
+    early_model: str
+    late_model: str
+
+
+VALIDATION = Period(CALIB_START, TRAIN_END, VALID_START, VALID_END, "sales_dev", "early", "final")
+# The same procedure 26 weeks later. Used only by final_test.py.
+TEST = Period(VALID_START, VALID_END, TEST_START, TEST_END, "sales", "final", "test")

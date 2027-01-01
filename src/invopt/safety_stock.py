@@ -111,20 +111,23 @@ class ForecastPlan:
         return self.stock.target(self.total, level)
 
 
-def build_plans(panel: Panel, reviews: list[int]) -> dict[str, ForecastPlan]:
+def build_plans(
+    panel: Panel, reviews: list[int], period: config.Period = config.VALIDATION
+) -> dict[str, ForecastPlan]:
     """Plans for the 28-day average and for LightGBM.
 
-    Warm-up weeks fall inside training, so the calibration model, which has not
-    seen them, forecasts those. The final model forecasts validation.
+    Warm-up weeks fall inside the calibration period, so the early model, which
+    has not seen them, forecasts those. The late model forecasts the scored weeks.
     """
-    calib = origins_between(panel, config.CALIB_START, config.TRAIN_END)
+    calib = origins_between(panel, period.calib_start, period.calib_end)
     calib_actual = targets(panel, calib).sum(axis=1)
     # Orders from the last review arrive after scoring ends and cannot affect it,
-    # so it repeats the previous forecast instead of looking past validation.
+    # so it repeats the previous forecast instead of looking past the period.
     known = [r for r in reviews if r + config.HORIZON_DAYS <= len(panel.units)]
-    warmup = [r for r in known if panel.dates[r] < pd.Timestamp(config.VALID_START)]
-    valid = known[len(warmup):]
-    models = forecast.load_models()
+    warmup = [r for r in known if panel.dates[r] < pd.Timestamp(period.score_start)]
+    scored = known[len(warmup):]
+    models = forecast.load_models(period.early_model, period.late_model)
+    early, late = models[period.early_model], models[period.late_model]
 
     totals = {
         "recent_average": (
@@ -132,40 +135,45 @@ def build_plans(panel: Panel, reviews: list[int]) -> dict[str, ForecastPlan]:
             forecast.recent_average(panel, known).sum(axis=1),
         ),
         "lightgbm": (
-            forecast.predict(models["early"], panel, calib).sum(axis=1),
+            forecast.predict(early, panel, calib).sum(axis=1),
             np.vstack([
-                forecast.predict(models["early"], panel, warmup).sum(axis=1),
-                forecast.predict(models["final"], panel, valid).sum(axis=1),
+                forecast.predict(early, panel, warmup).sum(axis=1),
+                forecast.predict(late, panel, scored).sum(axis=1),
             ]),
         ),
     }
-    actual_valid = targets(panel, valid).sum(axis=1)
+    actual = targets(panel, scored).sum(axis=1)
+    known_demand = ~np.isnan(actual)
     plans = {}
     for name, (calib_total, total) in totals.items():
         stock = SafetyStock.fit(calib_actual, calib_total, panel.types)
         padded = np.vstack([total, np.repeat(total[-1:], len(reviews) - len(known), axis=0)])
         coverage = {
-            level: float(np.mean(actual_valid <= stock.target(total[len(warmup):], level)))
+            level: float(
+                np.mean((actual <= stock.target(total[len(warmup):], level))[known_demand])
+            )
             for level in (0.80, 0.90, 0.95, 0.98, 0.99)
         }
         plans[name] = ForecastPlan(stock, calib_total, padded, coverage)
     return plans
 
 
-def validation_setup() -> tuple[Panel, list[int], Simulation]:
-    """Data, review days and simulation for the validation period."""
-    panel = load_model_panel()
-    if panel.dates[-1].date() != config.VALID_END:
-        raise SystemExit("Data must stop at the end of validation")
-    start = panel.dates.get_loc(pd.Timestamp(config.VALID_START))
+def setup(period: config.Period = config.VALIDATION) -> tuple[Panel, list[int], Simulation]:
+    """Data, review days and simulation for one period."""
+    panel = load_model_panel(period.table)
+    if panel.dates[-1].date() != period.score_end:
+        raise SystemExit("Data must stop at the end of the scored period")
+    start = panel.dates.get_loc(pd.Timestamp(period.score_start))
     first = start - config.WARMUP_DAYS
     reviews = list(range(first, len(panel.units), config.REVIEW_DAYS))
-    sim = Simulation(panel.units[first:], panel.price[start:], panel.types)
+    # If a product leaves the shelf, value its remaining stock at its last price.
+    price = pd.DataFrame(panel.price).ffill().to_numpy()
+    sim = Simulation(panel.units[first:], price[start:], panel.types)
     return panel, reviews, sim
 
 
 def main() -> None:
-    panel, reviews, sim = validation_setup()
+    panel, reviews, sim = setup()
     plans = build_plans(panel, reviews)
     policies = {f"{name}_safety_stock": plan.targets for name, plan in plans.items()}
 

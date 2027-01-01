@@ -14,8 +14,9 @@ import pulp
 
 from invopt import config
 from invopt.days_of_stock import days_of_stock_targets
+from invopt.features import Panel
 from invopt.safety_stock import (
-    ForecastPlan, SafetyStock, Simulation, build_plans, solve_level, validation_setup, whole_units,
+    ForecastPlan, SafetyStock, Simulation, build_plans, setup, solve_level, whole_units,
 )
 from invopt.simulator import simulate
 
@@ -121,7 +122,7 @@ def cost_by_series(sim: Simulation, result) -> np.ndarray:
 
 
 def compare(
-    plan: ForecastPlan, sim: Simulation, options: Options, days_policy, last_price, items
+    plan: ForecastPlan, sim: Simulation, options: Options, days_policy, last_price, items, budgets
 ) -> tuple[list, list]:
     """All three policies at the same simulated stock value, for each budget."""
     stock_value = options.stock_units * last_price * (1 - sim.margin)
@@ -129,7 +130,7 @@ def compare(
         stock_value * config.HOLDING_RATE * 7 / 365 + options.lost_units * last_price * sim.margin
     )
     rows, choices = [], []
-    for budget in BUDGETS:
+    for budget in budgets:
         chosen = choose_levels(stock_value, weekly_cost, budget)
         levels = np.array(SERVICE_LEVELS)[chosen]
         optimised = sim.run(plan.targets(levels))
@@ -155,31 +156,36 @@ def compare(
     return rows, choices
 
 
-def main() -> None:
-    panel, reviews, sim = validation_setup()
-    plan = build_plans(panel, reviews)["lightgbm"]
-    last_train_day = panel.dates.get_loc(pd.Timestamp(config.TRAIN_END))
-    categories, items = panel.categories, panel.items
-
+def run_scenarios(
+    panel: Panel, reviews: list[int], sim: Simulation, plan: ForecastPlan,
+    period: config.Period = config.VALIDATION, budgets=BUDGETS,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Policy comparison and chosen levels for every margin scenario and budget."""
+    last_known_day = panel.dates.get_loc(pd.Timestamp(period.calib_end))
     options = expected_options(plan.stock, plan.calib_total)
-    calib_start = panel.dates.get_loc(pd.Timestamp(config.CALIB_START))
-    last_price = panel.price[last_train_day]
+    calib_start = panel.dates.get_loc(pd.Timestamp(period.calib_start))
+    last_price = panel.price[last_known_day]
     factor = stock_correction(
-        plan, panel.units[calib_start : last_train_day + 1], last_price * (1 - config.GROSS_MARGIN)
+        plan, panel.units[calib_start : last_known_day + 1], last_price * (1 - config.GROSS_MARGIN)
     )
     options.stock_units *= factor
-    print(f"Stock estimates scaled by {factor:.3f}, measured on training data")
+    print(f"Stock estimates scaled by {factor:.3f}, measured before the scored period")
 
     rows, choices = [], []
     for scenario, margins in SCENARIOS.items():
-        sim.margin = np.array([margins[c] for c in categories])
+        sim.margin = np.array([margins[c] for c in panel.categories])
         r, c = compare(
             plan, sim, options, lambda d: days_of_stock_targets(panel.units, reviews, d),
-            last_price, items,
+            last_price, panel.items, budgets,
         )
         rows += [{"scenario": scenario, **x} for x in r]
         choices += [{"scenario": scenario, **x} for x in c]
-    table, choices = pd.DataFrame(rows), pd.DataFrame(choices)
+    return pd.DataFrame(rows), pd.DataFrame(choices)
+
+
+def main() -> None:
+    panel, reviews, sim = setup()
+    table, choices = run_scenarios(panel, reviews, sim, build_plans(panel, reviews)["lightgbm"])
     for name, df in (("optimiser_validation", table), ("optimiser_levels", choices)):
         df.to_csv(
             config.REPORTS_DIR / f"{name}.csv", index=False, float_format="%.4f", lineterminator="\n"
