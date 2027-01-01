@@ -31,6 +31,8 @@ class Panel:
         self.demand = y.to_numpy(float)
 
         items = units.columns.get_level_values("item_id")
+        self.items = items.to_numpy()
+        self.categories = items.str.split("_").str[0].to_numpy()
         self.static = {
             "dept": pd.factorize(items.str.rsplit("_", n=1).str[0], sort=True)[0],
             "store": pd.factorize(units.columns.get_level_values("store_id"), sort=True)[0],

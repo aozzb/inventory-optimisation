@@ -6,14 +6,15 @@ This project forecasts demand for 300 Walmart products in 4 California stores, t
 
 ## Result so far
 
-On the 26 validation weeks, a LightGBM forecast with safety stock matched the best days-of-stock rule's 99.0% fill rate with **24% less stock**. These are simulated results on validation data. The final test period has not been used.
+On the 26 validation weeks, a LightGBM forecast with safety stock matched the best days-of-stock rule's 99.0% fill rate with **24% less stock**. Optimising service levels product by product added little beyond that. These are simulated results on validation data. The final test period has not been used.
 
 ## Status
 
 - [x] Data in DuckDB, product selection, baseline forecast
 - [x] Inventory simulator with the days-of-stock rule
 - [x] LightGBM forecast and safety stock policy
-- [ ] Budget optimisation
+- [x] Budget optimisation
+- [ ] Final evaluation on the test period
 - [ ] Streamlit dashboard
 
 ## Forecast baseline
@@ -72,7 +73,7 @@ Settings were tuned on the last 26 weeks of training, not on validation. Prices,
 
 ## Safety stock policy
 
-Each order brings stock up to the 14-day forecast plus safety stock. Safety stock comes from the forecast's actual errors in the last 26 weeks of training, with no normal distribution assumed. All products share one service level here.
+Each order brings stock up to the 14-day forecast plus safety stock. Safety stock comes from the forecast's actual errors in the last 26 weeks of training, with no normal distribution assumed. All products share one service level in this section.
 
 Compared with the best days-of-stock rule (29 days):
 
@@ -89,6 +90,27 @@ The stock saving comes from the better forecast: the same safety stock method wi
 At the same overall fill rate, LightGBM serves slow (98.4%) and intermittent (99.2%) products better than the rule, and fast products slightly worse (99.1% against 99.4%).
 
 Safety stock covers slightly less than it promises at high service levels: asking for 99% covered 98.3% of 14-day periods. The policy has only been tested with the 7-day lead time.
+
+## Budget optimisation
+
+An integer program picks one of 19 service levels for each of the 1,200 product-store pairs. It minimises expected lost margin plus holding cost, while keeping expected stock within a budget. Expected costs come from training data only.
+
+Total cost over the validation period, with all three policies holding the same simulated stock:
+
+| Stock budget | Days of stock | One shared service level | Optimised levels | Optimiser saving vs shared level (95% interval) |
+|---|---|---|---|---|
+| $50,000 | $30,223 | $21,706 | $21,583 | $123 (-$86 to $347) |
+| $60,000 | $25,209 | $17,125 | $17,045 | $80 (-$38 to $199) |
+| $70,000 | $22,195 | $14,956 | $14,848 | $108 (-$41 to $287) |
+| $80,000 | $20,478 | $14,243 | $14,145 | $99 ($38 to $162) |
+
+**The optimiser saves less than 1% over one shared service level.** This is expected: every product is assumed to earn the same 30% margin, so each dollar of stock protects about the same profit wherever it goes.
+
+To test when it would matter, a second scenario uses made-up margins of 20% for food, 35% for household and 45% for hobbies. The optimiser then saves 3.0% at the tightest budget ($625, interval $15 to $1,230), and nothing measurable at larger ones.
+
+Above about $87,000, extra budget goes unused, because more stock would cost more to hold than it saves. Actual stock ran 2% to 7% over the planned budget, mainly because demand grew after the plan was made.
+
+Full results are in `reports/optimiser_validation.csv`.
 
 ## Method
 
@@ -121,5 +143,6 @@ uv run python -m invopt.baseline
 uv run python -m invopt.days_of_stock
 uv run python -m invopt.forecast
 uv run python -m invopt.safety_stock
+uv run python -m invopt.optimise
 uv run pytest
 ```

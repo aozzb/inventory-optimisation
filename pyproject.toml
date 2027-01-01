@@ -8,6 +8,7 @@ dependencies = [
     "pandas>=2.2",
     "numpy>=1.26",
     "lightgbm>=4.5",
+    "pulp>=2.9,<4",
 ]
 
 [dependency-groups]
@@ -22,3 +23,4 @@ packages = ["src/invopt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = ["ignore:.*PuLP 4.0.*:DeprecationWarning"]

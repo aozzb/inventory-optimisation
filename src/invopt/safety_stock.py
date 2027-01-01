@@ -46,12 +46,22 @@ class SafetyStock:
             pooled[name] = standardised[~np.isnan(standardised)]
         return cls(size, pooled, types)
 
-    def target(self, predicted: np.ndarray, level: float) -> np.ndarray:
-        """14-day demand that should be covered with probability `level`."""
+    def target(self, predicted: np.ndarray, level: float | np.ndarray) -> np.ndarray:
+        """14-day demand that should be covered with probability `level`.
+
+        `level` is one number for everything, or one per series.
+        """
+        levels = np.broadcast_to(level, self.types.shape)
         q = np.zeros(len(self.types))
         for name, errors in self.pooled.items():
-            q[self.types == name] = np.quantile(errors, level)
+            m = self.types == name
+            q[m] = np.quantile(errors, levels[m])
         return predicted + q * self.size * np.sqrt(predicted + 1)
+
+
+def whole_units(order_up_to: np.ndarray) -> np.ndarray:
+    """Round up to whole units, and always aim to hold at least one."""
+    return np.maximum(1, np.ceil(np.round(order_up_to, 6)))
 
 
 @dataclass
@@ -61,21 +71,24 @@ class Simulation:
     demand: np.ndarray
     price: np.ndarray  # scored days only
     types: np.ndarray
+    margin: float | np.ndarray = config.GROSS_MARGIN  # one number, or one per series
 
     def run(self, order_up_to: np.ndarray) -> SimResult:
-        levels = np.maximum(1, np.ceil(np.round(order_up_to, 6)))
+        levels = whole_units(order_up_to)
         r = simulate(self.demand, levels, config.LEAD_TIME_DAYS, config.REVIEW_DAYS)
         w = config.WARMUP_DAYS
         return SimResult(r.sold[w:], r.lost[w:], r.on_hand[w:], r.ordered[w:])
 
     def score(self, result: SimResult, mask=slice(None)) -> dict:
         part = SimResult(*(a[:, mask] for a in (result.sold, result.lost, result.on_hand, result.ordered)))
-        return score(part, self.price[:, mask], config.GROSS_MARGIN, config.HOLDING_RATE)
+        margin = np.broadcast_to(self.margin, self.types.shape)[mask]
+        return score(part, self.price[:, mask], margin, config.HOLDING_RATE)
 
 
-def solve_level(policy, sim: Simulation, metric: str, goal: float) -> float:
-    """Highest service level at which `metric` (which rises with it) is within `goal`."""
-    low, high = 0.5, 0.9995
+def solve_level(
+    policy, sim: Simulation, metric: str, goal: float, low: float = 0.5, high: float = 0.9995
+) -> float:
+    """Highest setting at which `metric` (which rises with it) is within `goal`."""
     for _ in range(18):
         middle = (low + high) / 2
         if sim.score(sim.run(policy(middle)))[metric] <= goal:
@@ -85,8 +98,21 @@ def solve_level(policy, sim: Simulation, metric: str, goal: float) -> float:
     return low
 
 
-def build_policies(panel: Panel, reviews: list[int]) -> tuple[dict, dict]:
-    """A `service level -> order-up-to levels` function for each forecast.
+@dataclass
+class ForecastPlan:
+    """A forecast of 14-day demand for every review, with its safety stock."""
+
+    stock: SafetyStock
+    calib_total: np.ndarray  # forecasts for the calibration period
+    total: np.ndarray  # one row per review
+    coverage: dict[float, float]
+
+    def targets(self, level: float | np.ndarray) -> np.ndarray:
+        return self.stock.target(self.total, level)
+
+
+def build_plans(panel: Panel, reviews: list[int]) -> dict[str, ForecastPlan]:
+    """Plans for the 28-day average and for LightGBM.
 
     Warm-up weeks fall inside training, so the calibration model, which has not
     seen them, forecasts those. The final model forecasts validation.
@@ -114,19 +140,20 @@ def build_policies(panel: Panel, reviews: list[int]) -> tuple[dict, dict]:
         ),
     }
     actual_valid = targets(panel, valid).sum(axis=1)
-    policies, coverage = {}, {}
+    plans = {}
     for name, (calib_total, total) in totals.items():
         stock = SafetyStock.fit(calib_actual, calib_total, panel.types)
         padded = np.vstack([total, np.repeat(total[-1:], len(reviews) - len(known), axis=0)])
-        policies[f"{name}_safety_stock"] = lambda level, s=stock, p=padded: s.target(p, level)
-        coverage[name] = {
+        coverage = {
             level: float(np.mean(actual_valid <= stock.target(total[len(warmup):], level)))
             for level in (0.80, 0.90, 0.95, 0.98, 0.99)
         }
-    return policies, coverage
+        plans[name] = ForecastPlan(stock, calib_total, padded, coverage)
+    return plans
 
 
-def main() -> None:
+def validation_setup() -> tuple[Panel, list[int], Simulation]:
+    """Data, review days and simulation for the validation period."""
     panel = load_model_panel()
     if panel.dates[-1].date() != config.VALID_END:
         raise SystemExit("Data must stop at the end of validation")
@@ -134,7 +161,13 @@ def main() -> None:
     first = start - config.WARMUP_DAYS
     reviews = list(range(first, len(panel.units), config.REVIEW_DAYS))
     sim = Simulation(panel.units[first:], panel.price[start:], panel.types)
-    policies, coverage = build_policies(panel, reviews)
+    return panel, reviews, sim
+
+
+def main() -> None:
+    panel, reviews, sim = validation_setup()
+    plans = build_plans(panel, reviews)
+    policies = {f"{name}_safety_stock": plan.targets for name, plan in plans.items()}
 
     def days_policy(days):
         return days_of_stock_targets(panel.units, reviews, days)
@@ -173,7 +206,7 @@ def main() -> None:
         print("Cheapest setting of each policy:\n" + best.round(4).to_string(index=False))
         print("\nAgainst the best days-of-stock rule:\n" + comparison.round(4).to_string(index=False))
         print("\nShare of 14-day periods covered, by service level asked for:")
-        print(pd.DataFrame(coverage).round(3).to_string())
+        print(pd.DataFrame({k: p.coverage for k, p in plans.items()}).round(3).to_string())
 
 
 if __name__ == "__main__":
