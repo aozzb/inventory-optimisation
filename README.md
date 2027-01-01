@@ -2,7 +2,7 @@
 
 **With a limited inventory budget, how much of each product should each store hold to minimise stockouts and cost?**
 
-This project forecasts demand for 300 Walmart products in 4 California stores, turns the forecasts into ordering decisions, and will measure those decisions in a simulation against a simple "hold N days of stock" rule.
+This project forecasts demand for 300 Walmart products in 4 California stores, turns the forecasts into ordering decisions, and measures those decisions in a simulation against a simple "hold N days of stock" rule.
 
 ## Final result
 
@@ -28,6 +28,21 @@ The [test rules](docs/final_test_rules.md) were committed before the test was ru
 - **Trade-off:** at the same fill rate, fast products were served slightly less well than under the rule (99.2% against 99.5%), and slow and intermittent products better.
 - **Optimiser:** with equal margins, choosing service levels product by product gave no measurable saving over one shared level. With made-up mixed margins it saved 4.9% at the tightest budget, and nothing measurable at larger ones.
 
+## Dashboard
+
+```
+uv sync
+uv run streamlit run dashboard/app.py
+```
+
+It runs on small result files in `dashboard/results/`, so the M5 data is not needed.
+
+- **Overview:** stock, demand met, lost sales and cost for both policies, by store and by week.
+- **Diagnosis:** which products and stores lose sales, and the likely cause.
+- **Scenario planner:** set a stock budget, a share of demand to meet or the lowest cost, change the lead time, holding cost and margin, and download the updated order levels.
+
+Planner scenarios replay the test period as what-ifs. They are not part of the final test.
+
 ## Status
 
 - [x] Data in DuckDB, product selection, baseline forecast
@@ -35,7 +50,7 @@ The [test rules](docs/final_test_rules.md) were committed before the test was ru
 - [x] LightGBM forecast and safety stock policy
 - [x] Budget optimisation
 - [x] Final evaluation on the test period
-- [ ] Streamlit dashboard
+- [x] Streamlit dashboard
 
 The sections below show how the policies were built, using validation data only.
 
@@ -167,6 +182,7 @@ uv run python -m invopt.forecast
 uv run python -m invopt.safety_stock
 uv run python -m invopt.optimise
 uv run python -m invopt.final_test --rehearse
+uv run python -m invopt.export_dashboard  # needs the model saved by the final test
 uv run pytest
 ```
 
