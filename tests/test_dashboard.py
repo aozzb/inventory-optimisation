@@ -62,6 +62,9 @@ def test_choose_setting():
 def test_overview_shows_the_published_result():
     page = open_page("overview")
     assert [m.value for m in page.metric] == ["$84,591", "99.2%", "$11,684", "$14,050"]
+    assert [m.delta for m in page.metric][:2] == ["-23% vs the rule", "Same as the rule"]
+    page.segmented_control[0].set_value("Same stock value").run()
+    assert [m.delta for m in page.metric][::2] == ["Same as the rule", "-55% vs the rule"]
     page.selectbox[0].set_value("Intermittent").run()
     assert not page.exception
 

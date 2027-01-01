@@ -1,5 +1,7 @@
 # Inventory Optimisation
 
+**[Open the live dashboard](https://aozz-inventory.streamlit.app/)** (if it is asleep, click to wake it)
+
 **With a limited inventory budget, how much of each product should each store hold to minimise stockouts and cost?**
 
 This project forecasts demand for 300 Walmart products in 4 California stores, turns the forecasts into ordering decisions, and measures those decisions in a simulation against a simple "hold N days of stock" rule.
@@ -29,6 +31,8 @@ The [test rules](docs/final_test_rules.md) were committed before the test was ru
 - **Optimiser:** with equal margins, choosing service levels product by product gave no measurable saving over one shared level. With made-up mixed margins it saved 4.9% at the tightest budget, and nothing measurable at larger ones.
 
 ## Dashboard
+
+Use the [live version](https://aozz-inventory.streamlit.app/), or run it locally:
 
 ```
 uv sync

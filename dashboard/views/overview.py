@@ -45,13 +45,18 @@ rule, model = total.loc[RULE], total.loc[MODEL]
 
 
 def change(metric: str) -> str:
-    return f"{model[metric] / rule[metric] - 1:+.0%} vs the rule"
+    ratio = model[metric] / rule[metric] - 1
+    return "Same as the rule" if abs(ratio) < 0.005 else f"{ratio:+.0%} vs the rule"
 
 
 gap = model["fill_rate"] - rule["fill_rate"]
 same = abs(gap) < 0.0005
 columns = st.columns(4)
-columns[0].metric("Average stock value", money(model["stock_value"]), change("stock_value"), "inverse", border=True)
+same_stock = change("stock_value") == "Same as the rule"
+columns[0].metric(
+    "Average stock value", money(model["stock_value"]), change("stock_value"),
+    "off" if same_stock else "inverse", delta_arrow="off" if same_stock else "auto", border=True,
+)
 columns[1].metric(
     "Demand met", f"{model['fill_rate']:.1%}",
     "Same as the rule" if same else f"{100 * gap:+.1f} points vs the rule",
