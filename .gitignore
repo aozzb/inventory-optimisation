@@ -1,0 +1,15 @@
+# Data: too large for GitHub and has its own usage terms
+data/
+*.duckdb
+*.duckdb.wal
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Local settings and secrets
+.env
+.streamlit/secrets.toml
