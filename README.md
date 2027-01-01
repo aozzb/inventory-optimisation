@@ -4,9 +4,29 @@
 
 This project forecasts demand for 300 Walmart products in 4 California stores, turns the forecasts into ordering decisions, and will measure those decisions in a simulation against a simple "hold N days of stock" rule.
 
-## Result so far
+## Final result
 
-On the 26 validation weeks, a LightGBM forecast with safety stock matched the best days-of-stock rule's 99.0% fill rate with **24% less stock**. Optimising service levels product by product added little beyond that. These are simulated results on validation data. The final test period has not been used.
+On 26 weeks of data kept unused until the end, a LightGBM forecast with safety stock matched the fill rate of a "hold 29 days of stock" rule with **23% less stock** (95% interval 19% to 28%). Holding the same stock value instead, it cut lost sales by **55%** (42% to 68%).
+
+These results are simulated, using assumed margins, holding costs and lead times.
+
+| Policy | Fill rate | Average stock value | Lost sales | Total cost |
+|---|---|---|---|---|
+| 29 days of stock | 99.2% | $110,464 | $12,248 | $17,445 |
+| **LightGBM, same fill rate** | **99.2%** | **$84,591** | **$11,684** | **$14,050** |
+| **LightGBM, same stock value** | **99.6%** | **$110,459** | **$5,505** | **$15,421** |
+| LightGBM, fixed 98.5% service level | 99.4% | $90,348 | $9,485 | $14,108 |
+
+With every setting fixed in advance (last row), total cost was 19% lower than the rule's (15% to 23%).
+
+The [test rules](docs/final_test_rules.md) were committed before the test was run, and it was run once. Validation had shown a 24% stock reduction.
+
+### What else the test showed
+
+- **Forecast:** 14-day total WAPE was 22.9%, against 25.2% for the 28-day average and 29.0% for repeating last week.
+- **Weak spot:** for intermittent products, LightGBM's daily error was slightly worse than the 28-day average (120.4% against 118.9%), though its 14-day total was better (46.8% against 49.3%).
+- **Trade-off:** at the same fill rate, fast products were served slightly less well than under the rule (99.2% against 99.5%), and slow and intermittent products better.
+- **Optimiser:** with equal margins, choosing service levels product by product gave no measurable saving over one shared level. With made-up mixed margins it saved 4.9% at the tightest budget, and nothing measurable at larger ones.
 
 ## Status
 
@@ -14,12 +34,14 @@ On the 26 validation weeks, a LightGBM forecast with safety stock matched the be
 - [x] Inventory simulator with the days-of-stock rule
 - [x] LightGBM forecast and safety stock policy
 - [x] Budget optimisation
-- [ ] Final evaluation on the test period
+- [x] Final evaluation on the test period
 - [ ] Streamlit dashboard
+
+The sections below show how the policies were built, using validation data only.
 
 ## Forecast baseline
 
-Seasonal-naive forecast (repeat last week), scored on the validation period: 25 weekly forecasts of 14 days for 1,200 product-store series. The test period has not been used.
+Seasonal-naive forecast (repeat last week), scored on the validation period: 25 weekly forecasts of 14 days for 1,200 product-store series.
 
 | Product type | Daily WAPE | Daily MASE | 14-day total WAPE | 14-day bias |
 |---|---|---|---|---|
@@ -118,7 +140,7 @@ Full results are in `reports/optimiser_validation.csv`.
 |---|---|---|
 | Training | 2011-01-29 to 2015-05-24 | Selecting products, fitting and tuning models, sizing safety stock |
 | Validation | 2015-05-25 to 2015-11-22 | Comparing policies |
-| Test | 2015-11-23 to 2016-05-22 | Final evaluation only |
+| Test | 2015-11-23 to 2016-05-22 | Final evaluation, run once |
 
 Products are a repeatable random sample of 100 per type, chosen from training data only. Types depend on how often a product sells: fast (more than about 5 days a week), slow (2 to 5) and intermittent (2 or fewer). Products had to be on sale in all four stores for the whole last year of training.
 
@@ -144,5 +166,8 @@ uv run python -m invopt.days_of_stock
 uv run python -m invopt.forecast
 uv run python -m invopt.safety_stock
 uv run python -m invopt.optimise
+uv run python -m invopt.final_test --rehearse
 uv run pytest
 ```
+
+To reproduce the final test, delete `reports/final_test_*.csv` and run `uv run python -m invopt.final_test --run-once`.
