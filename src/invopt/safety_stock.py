@@ -1,0 +1,180 @@
+"""Order up to forecast demand plus safety stock, and compare with days of stock.
+
+Run after invopt.forecast: uv run python -m invopt.safety_stock
+
+Safety stock comes from the forecast's actual errors on the calibration period
+(the last 26 weeks of training), not from a normal distribution.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from invopt import config, forecast
+from invopt.days_of_stock import DAYS_OF_STOCK, days_of_stock_targets
+from invopt.features import Panel, load_model_panel, origins_between, targets
+from invopt.simulator import SimResult, score, simulate
+
+SERVICE_LEVELS = np.round(np.r_[np.arange(0.70, 0.98, 0.02), np.arange(0.98, 0.9981, 0.002)], 3)
+SHRINK_WEEKS = 10
+
+
+@dataclass
+class SafetyStock:
+    """Turns past forecast errors into safety stock for any service level."""
+
+    size: np.ndarray  # typical error of each series, relative to sqrt(forecast + 1)
+    pooled: dict[str, np.ndarray]  # standardised errors, pooled by product type
+    types: np.ndarray
+
+    @classmethod
+    def fit(cls, actual: np.ndarray, predicted: np.ndarray, types: np.ndarray) -> "SafetyStock":
+        """Inputs are 14-day totals, origins x series. Missing actuals are skipped."""
+        # Errors grow with volume, so measure them against sqrt(forecast + 1).
+        z = (actual - predicted) / np.sqrt(predicted + 1)
+        weeks = (~np.isnan(z)).sum(axis=0)
+        size, pooled = np.ones(z.shape[1]), {}
+        for name in np.unique(types):
+            m = types == name
+            # 25 weeks is little evidence, so pull each series towards its type.
+            typical = np.nanmean(z[:, m] ** 2)
+            size[m] = np.sqrt(
+                (np.nansum(z[:, m] ** 2, axis=0) + SHRINK_WEEKS * typical) / (weeks[m] + SHRINK_WEEKS)
+            )
+            standardised = (z[:, m] / size[m]).ravel()
+            pooled[name] = standardised[~np.isnan(standardised)]
+        return cls(size, pooled, types)
+
+    def target(self, predicted: np.ndarray, level: float) -> np.ndarray:
+        """14-day demand that should be covered with probability `level`."""
+        q = np.zeros(len(self.types))
+        for name, errors in self.pooled.items():
+            q[self.types == name] = np.quantile(errors, level)
+        return predicted + q * self.size * np.sqrt(predicted + 1)
+
+
+@dataclass
+class Simulation:
+    """Everything needed to run any policy on validation under the same conditions."""
+
+    demand: np.ndarray
+    price: np.ndarray  # scored days only
+    types: np.ndarray
+
+    def run(self, order_up_to: np.ndarray) -> SimResult:
+        levels = np.maximum(1, np.ceil(np.round(order_up_to, 6)))
+        r = simulate(self.demand, levels, config.LEAD_TIME_DAYS, config.REVIEW_DAYS)
+        w = config.WARMUP_DAYS
+        return SimResult(r.sold[w:], r.lost[w:], r.on_hand[w:], r.ordered[w:])
+
+    def score(self, result: SimResult, mask=slice(None)) -> dict:
+        part = SimResult(*(a[:, mask] for a in (result.sold, result.lost, result.on_hand, result.ordered)))
+        return score(part, self.price[:, mask], config.GROSS_MARGIN, config.HOLDING_RATE)
+
+
+def solve_level(policy, sim: Simulation, metric: str, goal: float) -> float:
+    """Highest service level at which `metric` (which rises with it) is within `goal`."""
+    low, high = 0.5, 0.9995
+    for _ in range(18):
+        middle = (low + high) / 2
+        if sim.score(sim.run(policy(middle)))[metric] <= goal:
+            low = middle
+        else:
+            high = middle
+    return low
+
+
+def build_policies(panel: Panel, reviews: list[int]) -> tuple[dict, dict]:
+    """A `service level -> order-up-to levels` function for each forecast.
+
+    Warm-up weeks fall inside training, so the calibration model, which has not
+    seen them, forecasts those. The final model forecasts validation.
+    """
+    calib = origins_between(panel, config.CALIB_START, config.TRAIN_END)
+    calib_actual = targets(panel, calib).sum(axis=1)
+    # Orders from the last review arrive after scoring ends and cannot affect it,
+    # so it repeats the previous forecast instead of looking past validation.
+    known = [r for r in reviews if r + config.HORIZON_DAYS <= len(panel.units)]
+    warmup = [r for r in known if panel.dates[r] < pd.Timestamp(config.VALID_START)]
+    valid = known[len(warmup):]
+    models = forecast.load_models()
+
+    totals = {
+        "recent_average": (
+            forecast.recent_average(panel, calib).sum(axis=1),
+            forecast.recent_average(panel, known).sum(axis=1),
+        ),
+        "lightgbm": (
+            forecast.predict(models["early"], panel, calib).sum(axis=1),
+            np.vstack([
+                forecast.predict(models["early"], panel, warmup).sum(axis=1),
+                forecast.predict(models["final"], panel, valid).sum(axis=1),
+            ]),
+        ),
+    }
+    actual_valid = targets(panel, valid).sum(axis=1)
+    policies, coverage = {}, {}
+    for name, (calib_total, total) in totals.items():
+        stock = SafetyStock.fit(calib_actual, calib_total, panel.types)
+        padded = np.vstack([total, np.repeat(total[-1:], len(reviews) - len(known), axis=0)])
+        policies[f"{name}_safety_stock"] = lambda level, s=stock, p=padded: s.target(p, level)
+        coverage[name] = {
+            level: float(np.mean(actual_valid <= stock.target(total[len(warmup):], level)))
+            for level in (0.80, 0.90, 0.95, 0.98, 0.99)
+        }
+    return policies, coverage
+
+
+def main() -> None:
+    panel = load_model_panel()
+    if panel.dates[-1].date() != config.VALID_END:
+        raise SystemExit("Data must stop at the end of validation")
+    start = panel.dates.get_loc(pd.Timestamp(config.VALID_START))
+    first = start - config.WARMUP_DAYS
+    reviews = list(range(first, len(panel.units), config.REVIEW_DAYS))
+    sim = Simulation(panel.units[first:], panel.price[start:], panel.types)
+    policies, coverage = build_policies(panel, reviews)
+
+    def days_policy(days):
+        return days_of_stock_targets(panel.units, reviews, days)
+
+    curves = [
+        {"policy": "days_of_stock", "setting": d, **sim.score(sim.run(days_policy(d)))}
+        for d in DAYS_OF_STOCK
+    ] + [
+        {"policy": name, "setting": level, **sim.score(sim.run(policy(level)))}
+        for name, policy in policies.items() for level in SERVICE_LEVELS
+    ]
+    curves = pd.DataFrame(curves)
+    best = curves.loc[curves.groupby("policy")["total_cost"].idxmin()]
+    rule = best[best["policy"] == "days_of_stock"].iloc[0]
+
+    rows = []
+
+    def add(comparison, name, setting, result):
+        for kind in ("all", "fast", "slow", "intermittent"):
+            mask = slice(None) if kind == "all" else panel.types == kind
+            rows.append({"comparison": comparison, "policy": name, "setting": setting,
+                         "product_type": kind, **sim.score(result, mask)})
+
+    add("rule", "days_of_stock", rule["setting"], sim.run(days_policy(int(rule["setting"]))))
+    for name, policy in policies.items():
+        for comparison, metric in (("equal_stock", "avg_stock_value"), ("equal_fill_rate", "fill_rate")):
+            level = solve_level(policy, sim, metric, rule[metric])
+            add(comparison, name, level, sim.run(policy(level)))
+    comparison = pd.DataFrame(rows)
+
+    for name, df in (("policy_curves_validation", curves), ("policy_comparison_validation", comparison)):
+        df.to_csv(
+            config.REPORTS_DIR / f"{name}.csv", index=False, float_format="%.4f", lineterminator="\n"
+        )
+    with pd.option_context("display.width", 220):
+        print("Cheapest setting of each policy:\n" + best.round(4).to_string(index=False))
+        print("\nAgainst the best days-of-stock rule:\n" + comparison.round(4).to_string(index=False))
+        print("\nShare of 14-day periods covered, by service level asked for:")
+        print(pd.DataFrame(coverage).round(3).to_string())
+
+
+if __name__ == "__main__":
+    main()

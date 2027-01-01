@@ -4,11 +4,15 @@
 
 This project forecasts demand for 300 Walmart products in 4 California stores, turns the forecasts into ordering decisions, and will measure those decisions in a simulation against a simple "hold N days of stock" rule.
 
+## Result so far
+
+On the 26 validation weeks, a LightGBM forecast with safety stock matched the best days-of-stock rule's 99.0% fill rate with **24% less stock**. These are simulated results on validation data. The final test period has not been used.
+
 ## Status
 
 - [x] Data in DuckDB, product selection, baseline forecast
 - [x] Inventory simulator with the days-of-stock rule
-- [ ] LightGBM forecast and safety stock policy
+- [x] LightGBM forecast and safety stock policy
 - [ ] Budget optimisation
 - [ ] Streamlit dashboard
 
@@ -52,12 +56,46 @@ The best N depends on the assumptions. It ranges from 19 to 41 days across lead 
 - Every policy sees the full M5 sales history, including demand that its own simulated stockouts would have hidden.
 - The simulation starts 8 weeks before the scored period so that starting stock does not affect the results.
 
+## LightGBM forecast
+
+One model covers all 1,200 series, using recent sales, same-weekday averages, last year's sales, price, events and SNAP days.
+
+| Forecast | Daily WAPE | 14-day total WAPE | 14-day bias |
+|---|---|---|---|
+| Repeat last week | 69.1% | 29.4% | 0.0% |
+| Average of last 28 days | 59.1% | 27.1% | -0.3% |
+| **LightGBM** | **54.2%** | **23.3%** | **-3.1%** |
+
+LightGBM forecasts about 3% too low overall. For intermittent products its daily error is no better than the 28-day average, but its 14-day total is (48.7% against 51.1%).
+
+Settings were tuned on the last 26 weeks of training, not on validation. Prices, events and SNAP days for the next 14 days are treated as known in advance. Using only the last known price instead gives a 14-day WAPE of 23.5%.
+
+## Safety stock policy
+
+Each order brings stock up to the 14-day forecast plus safety stock. Safety stock comes from the forecast's actual errors in the last 26 weeks of training, with no normal distribution assumed. All products share one service level here.
+
+Compared with the best days-of-stock rule (29 days):
+
+| Policy | Fill rate | Average stock value | Lost sales | Total cost |
+|---|---|---|---|---|
+| 29 days of stock | 99.0% | $117,908 | $13,466 | $18,738 |
+| 28-day average + safety stock, same fill rate | 99.0% | $120,281 | $11,005 | $18,295 |
+| **LightGBM + safety stock, same fill rate** | **99.0%** | **$89,290** | **$10,328** | **$14,229** |
+| **LightGBM + safety stock, same stock value** | **99.6%** | **$117,899** | **$4,091** | **$15,924** |
+| LightGBM + safety stock, cheapest setting | 98.9% | $85,379 | $11,787 | $14,179 |
+
+The stock saving comes from the better forecast: the same safety stock method with a simple 28-day average saves none.
+
+At the same overall fill rate, LightGBM serves slow (98.4%) and intermittent (99.2%) products better than the rule, and fast products slightly worse (99.1% against 99.4%).
+
+Safety stock covers slightly less than it promises at high service levels: asking for 99% covered 98.3% of 14-day periods. The policy has only been tested with the 7-day lead time.
+
 ## Method
 
 | Period | Dates | Use |
 |---|---|---|
-| Training | 2011-01-29 to 2015-05-24 | Selecting products, fitting models |
-| Validation | 2015-05-25 to 2015-11-22 | Comparing and tuning models |
+| Training | 2011-01-29 to 2015-05-24 | Selecting products, fitting and tuning models, sizing safety stock |
+| Validation | 2015-05-25 to 2015-11-22 | Comparing policies |
 | Test | 2015-11-23 to 2016-05-22 | Final evaluation only |
 
 Products are a repeatable random sample of 100 per type, chosen from training data only. Types depend on how often a product sells: fast (more than about 5 days a week), slow (2 to 5) and intermittent (2 or fewer). Products had to be on sale in all four stores for the whole last year of training.
@@ -81,5 +119,7 @@ uv run python -m invopt.load_data
 uv run python -m invopt.select_products
 uv run python -m invopt.baseline
 uv run python -m invopt.days_of_stock
+uv run python -m invopt.forecast
+uv run python -m invopt.safety_stock
 uv run pytest
 ```

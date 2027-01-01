@@ -8,6 +8,7 @@ RAW_DIR = ROOT / "data" / "raw"
 DB_PATH = ROOT / "data" / "m5.duckdb"
 SQL_DIR = ROOT / "sql"
 REPORTS_DIR = ROOT / "reports"
+MODELS_DIR = ROOT / "data" / "models"
 
 # M5 runs from 2011-01-29 to 2016-05-22. The validation and test periods are
 # 26 whole weeks each, to match the weekly ordering cycle.
@@ -31,3 +32,8 @@ HOLDING_RATE = 0.25  # yearly cost of holding stock, as a share of its cost
 
 # The simulation starts 8 weeks early so that starting stock does not affect scores.
 WARMUP_DAYS = 56
+
+# The last 26 weeks of training are held out to tune the forecast and measure its
+# errors for safety stock. Validation is only used to compare finished policies.
+CALIB_START = date(2014, 11, 24)
+TRAIN_ORIGINS = 104  # weekly training examples per product-store (2 years)

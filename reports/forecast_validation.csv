@@ -1,0 +1,13 @@
+model,product_type,series,daily_wape,daily_mase,daily_bias,total_14d_wape,total_14d_bias
+seasonal_naive,fast,400,0.5878,1.0392,0.0008,0.2451,0.0008
+seasonal_naive,slow,400,0.9581,1.0429,-0.0021,0.4128,-0.0021
+seasonal_naive,intermittent,400,1.3607,1.1839,-0.0079,0.6442,-0.0079
+seasonal_naive,all,1200,0.6912,1.0887,-0.0001,0.2938,-0.0001
+recent_average,fast,400,0.4980,0.8561,-0.0021,0.2296,-0.0021
+recent_average,slow,400,0.8203,0.8866,-0.0070,0.3842,-0.0070
+recent_average,intermittent,400,1.2447,1.1141,-0.0142,0.5112,-0.0142
+recent_average,all,1200,0.5909,0.9522,-0.0035,0.2711,-0.0035
+lightgbm,fast,400,0.4486,0.7924,-0.0295,0.1979,-0.0295
+lightgbm,slow,400,0.7641,0.8616,-0.0381,0.3201,-0.0381
+lightgbm,intermittent,400,1.2517,1.1379,-0.0163,0.4867,-0.0163
+lightgbm,all,1200,0.5424,0.9306,-0.0307,0.2334,-0.0307

@@ -27,28 +27,41 @@ def weekly_origins(dates: pd.DatetimeIndex) -> list[int]:
     return list(range(first, last + 1, config.REVIEW_DAYS))
 
 
+def load_columns(*names: str) -> list[pd.DataFrame]:
+    """Columns of `sales_dev` for the selected products, each as days x series."""
+    with duckdb.connect(str(config.DB_PATH), read_only=True) as con:
+        keys = con.execute(
+            "SELECT DISTINCT product_type, item_id, store_id FROM sales_dev"
+            " JOIN products USING (item_id) ORDER BY ALL"
+        ).fetchall()
+        dates = con.execute("SELECT DISTINCT date FROM sales_dev ORDER BY date").df()["date"]
+        data = con.execute(
+            f"SELECT {', '.join(names)} FROM sales_dev JOIN products USING (item_id)"
+            " ORDER BY product_type, item_id, store_id, date"
+        ).fetchnumpy()
+    columns = pd.MultiIndex.from_tuples(keys, names=["product_type", "item_id", "store_id"])
+    frames = []
+    for name in names:
+        values = data[name]
+        if np.ma.isMaskedArray(values):
+            values = values.astype(float).filled(np.nan)
+        # Every series has every date, so the sorted column reshapes exactly.
+        grid = values.reshape(len(keys), len(dates)).T
+        frames.append(pd.DataFrame(grid, index=pd.DatetimeIndex(dates), columns=columns))
+    return frames
+
+
 def load_panel() -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray]:
     """Units and on-sale flags (days x series), and each series' product type."""
-    with duckdb.connect(str(config.DB_PATH), read_only=True) as con:
-        df = con.execute(
-            "SELECT s.date, s.item_id, s.store_id, s.units, s.on_sale, p.product_type"
-            " FROM sales_dev s JOIN products p USING (item_id)"
-        ).df()
-    wide = df.pivot(index="date", columns=["product_type", "item_id", "store_id"])
-    units = wide["units"].astype(float)
-    return units, wide["on_sale"].astype(bool), units.columns.get_level_values(0).to_numpy()
+    units, on_sale = load_columns("units", "on_sale")
+    return units.astype(float), on_sale, units.columns.get_level_values(0).to_numpy()
 
 
-def evaluate(units: pd.DataFrame, on_sale: pd.DataFrame, types: np.ndarray) -> pd.DataFrame:
-    y = units.to_numpy()
-    # Days when a product was not on sale are unknown demand, not zero demand.
-    y_scored = np.where(on_sale.to_numpy(), y, np.nan)
-    origins = weekly_origins(units.index)
-    actual = np.stack([y_scored[o : o + config.HORIZON_DAYS] for o in origins])
-    forecast = np.stack([seasonal_naive(y[:o], config.HORIZON_DAYS) for o in origins])
-
-    train_rows = units.index <= pd.Timestamp(config.TRAIN_END)
-    series_mase = mase(actual, forecast, seasonal_scale(y_scored[train_rows]))
+def score_forecast(
+    actual: np.ndarray, forecast: np.ndarray, scale: np.ndarray, types: np.ndarray
+) -> pd.DataFrame:
+    """Accuracy by product type. Forecasts are origins x horizon x series."""
+    series_mase = mase(actual, forecast, scale)
     # Orders depend on the 14-day total, so score that as well as single days.
     actual_total, forecast_total = actual.sum(axis=1), forecast.sum(axis=1)
 
@@ -64,12 +77,23 @@ def evaluate(units: pd.DataFrame, on_sale: pd.DataFrame, types: np.ndarray) -> p
             "total_14d_wape": wape(actual_total[:, m], forecast_total[:, m]),
             "total_14d_bias": bias(actual_total[:, m], forecast_total[:, m]),
         })
+    return pd.DataFrame(rows)
+
+
+def evaluate(units: pd.DataFrame, on_sale: pd.DataFrame, types: np.ndarray) -> pd.DataFrame:
+    y = units.to_numpy()
+    # Days when a product was not on sale are unknown demand, not zero demand.
+    y_scored = np.where(on_sale.to_numpy(), y, np.nan)
+    origins = weekly_origins(units.index)
+    actual = np.stack([y_scored[o : o + config.HORIZON_DAYS] for o in origins])
+    forecast = np.stack([seasonal_naive(y[:o], config.HORIZON_DAYS) for o in origins])
+    train_rows = units.index <= pd.Timestamp(config.TRAIN_END)
     print(
         f"{len(origins)} weekly origins, {units.index[origins[0]]:%Y-%m-%d} to"
         f" {units.index[origins[-1]]:%Y-%m-%d} | days skipped as not on sale:"
         f" {np.isnan(actual).mean():.2%}"
     )
-    return pd.DataFrame(rows)
+    return score_forecast(actual, forecast, seasonal_scale(y_scored[train_rows]), types)
 
 
 def main() -> None:

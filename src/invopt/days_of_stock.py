@@ -6,12 +6,11 @@ Every Monday, each store orders each product up to N times its average daily
 sales over the previous 28 days, and never targets less than 1 unit.
 """
 
-import duckdb
 import numpy as np
 import pandas as pd
 
 from invopt import config
-from invopt.baseline import load_panel
+from invopt.baseline import load_columns, load_panel
 from invopt.simulator import SimResult, score, simulate
 
 AVERAGE_WINDOW = 28
@@ -27,17 +26,9 @@ def days_of_stock_targets(units: np.ndarray, review_rows: range, days: int) -> n
     return np.maximum(1, np.ceil(np.round(averages * days, 6)))
 
 
-def load_prices(like: pd.DataFrame) -> pd.DataFrame:
-    """Selling prices (days x series), in the same layout as `like`."""
-    with duckdb.connect(str(config.DB_PATH), read_only=True) as con:
-        df = con.execute(
-            "SELECT s.date, p.product_type, s.item_id, s.store_id, s.sell_price"
-            " FROM sales_dev s JOIN products p USING (item_id)"
-        ).df()
-    wide = df.pivot(
-        index="date", columns=["product_type", "item_id", "store_id"], values="sell_price"
-    )
-    return wide.reindex(index=like.index, columns=like.columns)
+def load_prices() -> pd.DataFrame:
+    """Selling prices (days x series), in the same layout as `load_panel`."""
+    return load_columns("sell_price")[0]
 
 
 def run_policy(units: np.ndarray, start: int, days: int, lead_time: int) -> SimResult:
@@ -53,7 +44,7 @@ def run_policy(units: np.ndarray, start: int, days: int, lead_time: int) -> SimR
 
 def main() -> None:
     units, on_sale, types = load_panel()
-    prices = load_prices(units)
+    prices = load_prices()
     if units.index[-1].date() != config.VALID_END:
         raise SystemExit("Data must stop at the end of validation")
     start = units.index.get_loc(pd.Timestamp(config.VALID_START))
