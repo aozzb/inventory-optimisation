@@ -187,9 +187,6 @@ My first optimiser run used about 16% more stock than its budget. Part of the ca
 **What would you improve next?**
 Use real margins and lead times, add spoilage, handle new products, and estimate the demand hidden by empty shelves.
 
-**Did you use AI tools?**
-Answer this truthfully. Say what the tools did, which decisions were yours, and how you checked the work. Be ready to open any file and explain it.
-
 ## Questions to ask the interviewer
 
 - How do you set stock levels today, and where does that go wrong?
